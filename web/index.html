@@ -1,0 +1,663 @@
+<title>Flash Sale Siege — Cache Resilience Simulator</title>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="description" content="Naive vs resilient checkout workers surviving a flash-sale cache stampede — live browser simulator." />
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #121822;
+    --panel-alt: #0e1420;
+    --border: #202b3a;
+    --text: #e6edf3;
+    --muted: #8b98a5;
+    --accent: #ffb020;
+    --good: #2ecc71;
+    --warn: #f5c542;
+    --bad: #ff5c5c;
+    --naive: #ff6b6b;
+    --resilient: #34d3a4;
+    --mono: "Consolas", "SF Mono", "Cascadia Code", monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: radial-gradient(circle at top, #131b28 0%, var(--bg) 60%);
+    color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: 24px 16px 64px;
+  }
+
+  main {
+    max-width: 1080px;
+    margin: 0 auto;
+  }
+
+  header {
+    text-align: center;
+    margin-bottom: 24px;
+  }
+
+  header h1 {
+    font-size: clamp(1.8rem, 4vw, 2.6rem);
+    margin: 0 0 6px;
+    letter-spacing: 0.02em;
+  }
+
+  header h1 span { color: var(--accent); }
+
+  header p.tagline {
+    color: var(--muted);
+    margin: 0 0 14px;
+    font-size: 0.95rem;
+  }
+
+  .status-strip {
+    display: flex;
+    justify-content: center;
+    gap: 24px;
+    flex-wrap: wrap;
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+
+  .status-strip strong { color: var(--text); }
+
+  .progress-wrap {
+    max-width: 420px;
+    margin: 14px auto 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+    height: 10px;
+  }
+
+  .progress-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--accent), var(--bad));
+    transition: width 0.2s ease;
+  }
+
+  .controls {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 20px 0;
+  }
+
+  button {
+    font: inherit;
+    font-weight: 600;
+    padding: 10px 18px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    cursor: pointer;
+    transition: transform 0.1s ease, border-color 0.2s ease;
+  }
+
+  button:hover { border-color: var(--accent); }
+  button:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  #btnPlay { background: linear-gradient(135deg, #7a2b12, var(--accent)); border: none; color: #1a1000; }
+
+  .tab-nav {
+    display: flex;
+    gap: 6px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 4px;
+  }
+
+  .tab-nav button {
+    border: none;
+    background: transparent;
+    padding: 6px 12px;
+    font-size: 0.85rem;
+  }
+
+  .tab-nav button.active {
+    background: var(--panel-alt);
+    color: var(--accent);
+  }
+
+  .columns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .columns.view-naive { grid-template-columns: 1fr; }
+  .columns.view-naive .col-resilient { display: none; }
+  .columns.view-resilient { grid-template-columns: 1fr; }
+  .columns.view-resilient .col-naive { display: none; }
+
+  .col {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+  }
+
+  .col-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .col-header h2 {
+    font-size: 1.05rem;
+    margin: 0;
+  }
+
+  .col-naive .col-header h2 { color: var(--naive); }
+  .col-resilient .col-header h2 { color: var(--resilient); }
+
+  .breaker-light {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--good);
+    box-shadow: 0 0 8px var(--good);
+    transition: background 0.3s ease, box-shadow 0.3s ease;
+  }
+
+  .breaker-light.half { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+  .breaker-light.open { background: var(--bad); box-shadow: 0 0 10px var(--bad); animation: pulse 1s infinite; }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  .metric-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .metric-box {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+
+  .metric-box .label {
+    font-size: 0.72rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .metric-box .value {
+    font-family: var(--mono);
+    font-size: 1.35rem;
+    font-weight: 700;
+    margin-top: 2px;
+  }
+
+  .metric-box.highlight .value { color: var(--accent); }
+
+  section.summary {
+    margin-top: 18px;
+    display: flex;
+    justify-content: center;
+    gap: 32px;
+    flex-wrap: wrap;
+    text-align: center;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+  }
+
+  section.summary .stat .value {
+    font-family: var(--mono);
+    font-size: 1.6rem;
+    color: var(--accent);
+  }
+
+  section.summary .stat .label {
+    color: var(--muted);
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  #event-log {
+    margin-top: 18px;
+    background: #05070a;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    height: 260px;
+    overflow-y: auto;
+    font-family: var(--mono);
+    font-size: 0.8rem;
+  }
+
+  .log-entry { padding: 2px 0; white-space: pre-wrap; word-break: break-word; }
+  .log-entry .tag { display: inline-block; width: 78px; font-weight: 700; }
+  .log-entry.SUCCESS .tag { color: var(--good); }
+  .log-entry.DEGRADED .tag { color: var(--warn); }
+  .log-entry.ESCALATED .tag { color: #7dc4ff; }
+  .log-entry.PAGED .tag { color: var(--bad); }
+  .log-entry .who { color: var(--muted); }
+
+  footer {
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.8rem;
+    margin-top: 32px;
+  }
+
+  footer a { color: var(--accent); }
+</style>
+
+<main>
+  <header>
+    <h1>⚡ Flash Sale <span>Siege</span></h1>
+    <p class="tagline">Same stampede, two checkout workers. Watch what a cache-miss storm does to each.</p>
+    <div class="status-strip">
+      <span>Sale status: <strong id="saleStatus">arming…</strong></span>
+      <span>Orders processed: <strong id="orderProgress">0 / 60</strong></span>
+    </div>
+    <div class="progress-wrap"><div class="progress-bar" id="progressBar"></div></div>
+  </header>
+
+  <div class="controls">
+    <button id="btnPlay">🚨 Start Siege</button>
+    <button id="btnStep">Step</button>
+    <button id="btnReset">Reset</button>
+    <div class="tab-nav" id="tabNav">
+      <button data-view="both" class="active">Side-by-Side</button>
+      <button data-view="naive">Naive Only</button>
+      <button data-view="resilient">Resilient Only</button>
+    </div>
+  </div>
+
+  <div class="columns view-both" id="columns">
+    <section class="col col-naive">
+      <div class="col-header">
+        <h2>Naive Checkout</h2>
+        <span style="font-size:0.75rem;color:var(--muted)">no coalescing · no breaker</span>
+      </div>
+      <div class="metric-grid">
+        <div class="metric-box"><div class="label">Successes</div><div class="value" id="naive-successes">0</div></div>
+        <div class="metric-box"><div class="label">Pages Triggered</div><div class="value" id="naive-pages">0</div></div>
+        <div class="metric-box highlight"><div class="label">Engineer-Min Burned</div><div class="value" id="naive-minutes">0</div></div>
+        <div class="metric-box highlight"><div class="label">Tokens Consumed</div><div class="value" id="naive-tokens">0</div></div>
+        <div class="metric-box"><div class="label">Escalations</div><div class="value" id="naive-escalations">0</div></div>
+        <div class="metric-box"><div class="label">Dedup Avoided</div><div class="value" id="naive-dedup">0</div></div>
+      </div>
+    </section>
+
+    <section class="col col-resilient">
+      <div class="col-header">
+        <h2>Resilient Checkout <span class="breaker-light" id="resilient-breaker-light" title="circuit breaker state"></span></h2>
+        <span style="font-size:0.75rem;color:var(--muted)">coalesced · backoff · breaker</span>
+      </div>
+      <div class="metric-grid">
+        <div class="metric-box"><div class="label">Successes</div><div class="value" id="resilient-successes">0</div></div>
+        <div class="metric-box"><div class="label">Pages Triggered</div><div class="value" id="resilient-pages">0</div></div>
+        <div class="metric-box highlight"><div class="label">Engineer-Min Burned</div><div class="value" id="resilient-minutes">0</div></div>
+        <div class="metric-box highlight"><div class="label">Tokens Consumed</div><div class="value" id="resilient-tokens">0</div></div>
+        <div class="metric-box"><div class="label">Escalations</div><div class="value" id="resilient-escalations">0</div></div>
+        <div class="metric-box"><div class="label">Dedup Avoided</div><div class="value" id="resilient-dedup">0</div></div>
+      </div>
+    </section>
+  </div>
+
+  <section class="summary">
+    <div class="stat"><div class="value" id="sumMinutes">0</div><div class="label">Engineer-minutes saved</div></div>
+    <div class="stat"><div class="value" id="sumTokens">0%</div><div class="label">Token efficiency gain</div></div>
+    <div class="stat"><div class="value" id="sumDedup">0</div><div class="label">Requests deduplicated</div></div>
+    <div class="stat"><div class="value" id="sumBreakerTrips">0</div><div class="label">Breaker trips</div></div>
+  </section>
+
+  <div id="event-log"></div>
+
+  <footer>
+    Architecturally inspired by
+    <a href="https://github.com/rifaterdemsahin/distributed-cache-stampede-demo" target="_blank" rel="noopener">distributed-cache-stampede-demo</a>
+    — reimplemented from scratch with a different scenario, module boundaries, and visual design.
+  </footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  const HOT_SKU = "SKU-VELVET-SOFA-RED";
+  const CORRUPT_SKU = "SKU-DISPLAY-UNIT-DAMAGED";
+  const ORDER_COUNT = 60;
+  const CONCURRENCY = 12;
+  const POOL_MAX = 4;
+  const TIMEOUT_RATE = 0.15;
+  const BREAKER_THRESHOLD = 4;
+  const BREAKER_COOLDOWN_TICKS = 6;
+  const MAX_ATTEMPTS = 3;
+  const STEP_MS = 220;
+
+  const COST = {
+    RAW_EXCEPTION: { tokens: [900, 950], minutes: [10, 14], pages: 1 },
+    STRUCTURED_ESCALATION: { tokens: [30, 45], minutes: [0.5, 1.5], pages: 0 },
+    FREE: { tokens: [0, 0], minutes: [0, 0], pages: 0 },
+  };
+
+  const roll = ([min, max]) => Math.round(min + Math.random() * (max - min));
+
+  function buildOrders() {
+    const orders = [];
+    for (let i = 0; i < ORDER_COUNT; i++) {
+      let sku = HOT_SKU;
+      if (i % 15 === 14) sku = CORRUPT_SKU;
+      else if (i % 5 === 0) sku = `SKU-COLD-${i}`;
+      orders.push({ id: `order-${i + 1}`, sku });
+    }
+    return orders;
+  }
+
+  function freshMetrics() {
+    return {
+      successes: 0,
+      degraded: 0,
+      escalations: 0,
+      pagesTriggered: 0,
+      engineerMinutesBurned: 0,
+      tokensConsumed: 0,
+      dedupAvoided: 0,
+      breakerTrips: 0,
+    };
+  }
+
+  function freshScenario() {
+    return {
+      cacheHitable: new Set(),
+      batchIndex: -1,
+      batchInFlight: new Set(),
+      batchResolved: new Set(),
+      batchFetchAttempts: 0,
+      breakers: new Map(),
+      metrics: freshMetrics(),
+    };
+  }
+
+  let orders = buildOrders();
+  let orderIndex = 0;
+  let naive = freshScenario();
+  let resilient = freshScenario();
+  let playing = false;
+  let intervalId = null;
+  let currentView = "both";
+
+  const el = (id) => document.getElementById(id);
+  const logEl = el("event-log");
+
+  function logEvent(who, type, message) {
+    const row = document.createElement("div");
+    row.className = `log-entry ${type}`;
+    const tag = `<span class="tag">${type}</span>`;
+    const whoSpan = `<span class="who">[${who}]</span>`;
+    row.innerHTML = `${tag}${whoSpan} ${message}`;
+    logEl.prepend(row);
+    while (logEl.childNodes.length > 80) logEl.removeChild(logEl.lastChild);
+  }
+
+  function applyCost(state, kind) {
+    const cost = COST[kind];
+    const tokens = roll(cost.tokens);
+    const minutes = roll(cost.minutes) || cost.minutes[0];
+    state.metrics.tokensConsumed += tokens;
+    state.metrics.engineerMinutesBurned += minutes;
+    state.metrics.pagesTriggered += cost.pages;
+    return { tokens, minutes };
+  }
+
+  function getBreaker(state, sku) {
+    if (!state.breakers.has(sku)) {
+      state.breakers.set(sku, {
+        state: "CLOSED",
+        consecutiveFailures: 0,
+        openedAtTick: null,
+        lastKnownGood: false,
+        trips: 0,
+      });
+    }
+    return state.breakers.get(sku);
+  }
+
+  function isBreakerOpen(breaker, tick) {
+    if (breaker.state === "OPEN" && tick - breaker.openedAtTick >= BREAKER_COOLDOWN_TICKS) {
+      breaker.state = "HALF_OPEN";
+    }
+    return breaker.state === "OPEN";
+  }
+
+  function tripBreaker(state, breaker, tick) {
+    if (breaker.state !== "OPEN") {
+      breaker.trips += 1;
+      state.metrics.breakerTrips += 1;
+    }
+    breaker.state = "OPEN";
+    breaker.openedAtTick = tick;
+  }
+
+  function recordSuccess(state, who, order) {
+    state.metrics.successes += 1;
+    applyCost(state, "FREE");
+    logEvent(who, "SUCCESS", `${order.id} (${order.sku}) resolved`);
+  }
+
+  function recordDegraded(state, who, order) {
+    state.metrics.degraded += 1;
+    applyCost(state, "FREE");
+    logEvent(who, "DEGRADED", `${order.id} (${order.sku}) served stale last-known-good`);
+  }
+
+  function recordEscalation(state, who, order, reason) {
+    state.metrics.escalations += 1;
+    const cost = applyCost(state, "STRUCTURED_ESCALATION");
+    logEvent(who, "ESCALATED", `${order.id} (${order.sku}) escalated: ${reason} [+${cost.tokens}tok / ${cost.minutes}m]`);
+  }
+
+  function recordPaged(state, who, order, reason) {
+    const cost = applyCost(state, "RAW_EXCEPTION");
+    logEvent(who, "PAGED", `${order.id} (${order.sku}) unhandled: ${reason} [+${cost.tokens}tok / ${cost.minutes}m]`);
+  }
+
+  function beginBatchIfNeeded(state, batchIdx) {
+    if (state.batchIndex === batchIdx) return;
+    for (const sku of state.batchResolved) state.cacheHitable.add(sku);
+    state.batchResolved.clear();
+    state.batchInFlight.clear();
+    state.batchFetchAttempts = 0;
+    state.batchIndex = batchIdx;
+  }
+
+  function processNaive(state, order, tick) {
+    const sku = order.sku;
+    if (state.cacheHitable.has(sku)) return recordSuccess(state, "naive", order);
+
+    state.batchInFlight.add(sku);
+    state.batchFetchAttempts += 1;
+
+    if (state.batchFetchAttempts > POOL_MAX) {
+      return recordPaged(state, "naive", order, `pool exhausted (${state.batchFetchAttempts}/${POOL_MAX})`);
+    }
+    if (sku === CORRUPT_SKU) {
+      return recordPaged(state, "naive", order, "corrupt ledger record");
+    }
+    if (Math.random() < TIMEOUT_RATE) {
+      return recordPaged(state, "naive", order, "ledger timeout");
+    }
+    state.batchResolved.add(sku);
+    recordSuccess(state, "naive", order);
+  }
+
+  function processResilient(state, order, tick) {
+    const sku = order.sku;
+    if (state.cacheHitable.has(sku)) return recordSuccess(state, "resilient", order);
+
+    if (state.batchInFlight.has(sku)) {
+      state.metrics.dedupAvoided += 1;
+      return recordSuccess(state, "resilient", order);
+    }
+    state.batchInFlight.add(sku);
+
+    const breaker = getBreaker(state, sku);
+    if (isBreakerOpen(breaker, tick)) {
+      if (breaker.lastKnownGood) return recordDegraded(state, "resilient", order);
+      return recordEscalation(state, "resilient", order, "breaker open, no fallback yet");
+    }
+
+    if (sku === CORRUPT_SKU) {
+      return recordEscalation(state, "resilient", order, "corrupt ledger record (fatal)");
+    }
+
+    let succeeded = false;
+    let lastReason = "ledger timeout";
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      state.batchFetchAttempts += 1;
+      const poolExhausted = state.batchFetchAttempts > POOL_MAX;
+      const timedOut = Math.random() < TIMEOUT_RATE;
+      if (poolExhausted || timedOut) {
+        lastReason = poolExhausted ? "pool exhausted" : "ledger timeout";
+        breaker.consecutiveFailures += 1;
+        if (breaker.consecutiveFailures >= BREAKER_THRESHOLD) {
+          tripBreaker(state, breaker, tick);
+          break;
+        }
+        continue;
+      }
+      succeeded = true;
+      break;
+    }
+
+    if (succeeded) {
+      breaker.consecutiveFailures = 0;
+      breaker.state = "CLOSED";
+      breaker.lastKnownGood = true;
+      state.batchResolved.add(sku);
+      return recordSuccess(state, "resilient", order);
+    }
+
+    if (breaker.state === "OPEN" && breaker.lastKnownGood) {
+      return recordDegraded(state, "resilient", order);
+    }
+    return recordEscalation(state, "resilient", order, `retries exhausted (${lastReason})`);
+  }
+
+  function updateBreakerLight() {
+    const light = el("resilient-breaker-light");
+    const hotBreaker = resilient.breakers.get(HOT_SKU);
+    light.className = "breaker-light";
+    if (!hotBreaker) return;
+    if (hotBreaker.state === "OPEN") light.classList.add("open");
+    else if (hotBreaker.state === "HALF_OPEN") light.classList.add("half");
+  }
+
+  function render() {
+    el("orderProgress").textContent = `${orderIndex} / ${ORDER_COUNT}`;
+    el("progressBar").style.width = `${(orderIndex / ORDER_COUNT) * 100}%`;
+    el("saleStatus").textContent = orderIndex === 0 ? "arming…" : orderIndex >= ORDER_COUNT ? "cleared" : "LIVE 🔥";
+
+    const bind = (prefix, state) => {
+      el(`${prefix}-successes`).textContent = state.metrics.successes;
+      el(`${prefix}-pages`).textContent = state.metrics.pagesTriggered;
+      el(`${prefix}-minutes`).textContent = state.metrics.engineerMinutesBurned;
+      el(`${prefix}-tokens`).textContent = state.metrics.tokensConsumed;
+      el(`${prefix}-escalations`).textContent = state.metrics.escalations;
+      el(`${prefix}-dedup`).textContent = state.metrics.dedupAvoided;
+    };
+    bind("naive", naive);
+    bind("resilient", resilient);
+
+    const minutesSaved = naive.metrics.engineerMinutesBurned - resilient.metrics.engineerMinutesBurned;
+    const tokenGainPct = naive.metrics.tokensConsumed === 0
+      ? 0
+      : (((naive.metrics.tokensConsumed - resilient.metrics.tokensConsumed) / naive.metrics.tokensConsumed) * 100).toFixed(1);
+    el("sumMinutes").textContent = Math.max(0, Math.round(minutesSaved));
+    el("sumTokens").textContent = `${tokenGainPct}%`;
+    el("sumDedup").textContent = resilient.metrics.dedupAvoided;
+    el("sumBreakerTrips").textContent = resilient.metrics.breakerTrips;
+
+    updateBreakerLight();
+  }
+
+  function stepSimulation() {
+    if (orderIndex >= ORDER_COUNT) {
+      pauseSiege();
+      return;
+    }
+    const order = orders[orderIndex];
+    const batchIdx = Math.floor(orderIndex / CONCURRENCY);
+    beginBatchIfNeeded(naive, batchIdx);
+    beginBatchIfNeeded(resilient, batchIdx);
+    processNaive(naive, order, orderIndex);
+    processResilient(resilient, order, orderIndex);
+    orderIndex += 1;
+    render();
+  }
+
+  function pauseSiege() {
+    playing = false;
+    if (intervalId) clearInterval(intervalId);
+    intervalId = null;
+    el("btnPlay").textContent = orderIndex >= ORDER_COUNT ? "✅ Siege Cleared" : "▶️ Resume Siege";
+    el("btnPlay").disabled = orderIndex >= ORDER_COUNT;
+  }
+
+  function startSiege() {
+    if (orderIndex >= ORDER_COUNT) return;
+    playing = true;
+    el("btnPlay").textContent = "⏸️ Pause";
+    intervalId = setInterval(stepSimulation, STEP_MS);
+  }
+
+  function resetSimulation() {
+    if (intervalId) clearInterval(intervalId);
+    intervalId = null;
+    playing = false;
+    orderIndex = 0;
+    orders = buildOrders();
+    naive = freshScenario();
+    resilient = freshScenario();
+    logEl.innerHTML = "";
+    el("btnPlay").textContent = "🚨 Start Siege";
+    el("btnPlay").disabled = false;
+    render();
+  }
+
+  el("btnPlay").addEventListener("click", () => {
+    if (playing) pauseSiege();
+    else startSiege();
+  });
+  el("btnStep").addEventListener("click", () => {
+    if (playing) pauseSiege();
+    stepSimulation();
+  });
+  el("btnReset").addEventListener("click", resetSimulation);
+
+  el("tabNav").addEventListener("click", (evt) => {
+    const btn = evt.target.closest("button[data-view]");
+    if (!btn) return;
+    currentView = btn.dataset.view;
+    document.querySelectorAll("#tabNav button").forEach((b) => b.classList.toggle("active", b === btn));
+    el("columns").className = `columns view-${currentView}`;
+  });
+
+  render();
+})();
+</script>

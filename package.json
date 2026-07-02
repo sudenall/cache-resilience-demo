@@ -1,0 +1,14 @@
+{
+  "name": "flash-sale-siege",
+  "version": "1.0.0",
+  "description": "Naive vs resilient checkout workers surviving a flash-sale cache stampede.",
+  "type": "module",
+  "main": "benchmark.js",
+  "scripts": {
+    "start": "node benchmark.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}
